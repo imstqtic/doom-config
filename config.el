@@ -4,12 +4,6 @@
       
       doom-variable-pitch-font (font-spec :family "IBM Plex Mono" :size 20))
 
-;; Set flavor before loading
-;; (setq catppuccin-flavor 'latte)
-
-;; Load the theme
-;; (load-theme 'catppuccin :no-confirm)
-
 (setq doom-theme 'doom-flatwhite)
 
 ;; set transparency
@@ -18,12 +12,151 @@
 
 (setq org-columns-default-format "%50ITEM(Task) %10TODO %10TAGS %10Effort(Effort){:} %10CLOCKSUM")
 
+(use-package all-the-icons
+  :if (display-graphic-p))
 
+(when (display-graphic-p)
+  (require 'all-the-icons))
 
-(setq org-habit-graph-column 60)
-(add-to-list 'org-modules 'org-habit)
-(setq org-habit-graph-column 60) 
-(setq org-log-done 'time)
+(require 'org-superstar)
+(add-hook 'org-mode-hook (lambda () (org-superstar-mode 1)))
+
+(use-package! org-fragtog
+:after org
+:hook (org-mode . org-fragtog-mode)
+:config
+)
+
+(use-package org-journal
+  :ensure t
+  :defer t
+  :init
+  ;; Change default prefix key; needs to be set before loading org-journal
+  (setq org-journal-prefix-key "C-c j ")
+  :bind
+  ("C-c j" . org-journal-new-entry)
+  :config
+  (setq org-journal-dir "~/Coffeehouse/Admin/Journal/"
+        org-journal-date-format "%A, %d %B %Y"))
+
+(setq org-directory "~/Coffeehouse/Admin")
+(setq org-default-notes-file "~/Coffeehouse/Admin/refile.org")
+
+;; I use C-c c to start capture mode
+(global-set-key (kbd "C-c c") 'org-capture)
+
+;; This is the main org-capture templates list.
+;; The journal template is added by the org-journal block above.
+(setq org-capture-templates
+      '(("t" "todo" entry (file "~/Coffeehouse/Admin/refile.org")
+         "* TODO %?\n%U\n%a\n" :clock-in t :clock-resume t)))
+
+;; Remove empty LOGBOOK drawers on clock out
+(defun bh/remove-empty-drawer-on-clock-out ()
+  (interactive)
+  (save-excursion
+    (beginning-of-line 0)
+    (org-remove-empty-drawer-at "LOGBOOK" (point))))
+
+(add-hook 'org-clock-out-hook 'bh/remove-empty-drawer-on-clock-out 'append)
+
+;; List your agenda files to include in the export
+(setq org-agenda-files
+      '("~/Coffeehouse/Admin/gr12.org"
+        "~/Coffeehouse/Admin/refile.org"
+        "~/Coffeehouse/Admin/language.org"
+        "~/Coffeehouse/Admin/habits.org"
+        "~/Coffeehouse/Admin/planner.org"))
+
+;; Export settings
+(setq org-icalendar-include-todo t
+      org-icalendar-use-deadline '(event-if-todo event-if-not-todo)
+      org-icalendar-use-scheduled '(event-if-todo event-if-not-todo)
+      org-icalendar-store-UID t
+      org-icalendar-timezone "America/New_York"
+      org-icalendar-date-time-format "%Y%m%dT%H%M%S"
+      org-icalendar-combined-agenda-file "~/org-agenda.ics"
+      org-icalendar-include-body t
+      org-icalendar-export-headlines 'all
+      org-icalendar-exclude-tags '("noexport"))
+
+;; Automatically export to ICS after saving an agenda file
+(defun my/org-auto-export-ics ()
+  "Export org-agenda-files to combined .ics after saving."
+  (when (member (buffer-file-name) (mapcar #'expand-file-name org-agenda-files))
+    (org-icalendar-export-to-ics t)))
+
+(add-hook 'after-save-hook #'my/org-auto-export-ics)
+
+;; Fix the exported ICS file for proper DTSTART/DTEND format
+(defun fix-org-ics-after-export (ics-file)
+  "Fix bad DTSTART/DTEND lines in exported ICS-FILE."
+  (when (file-exists-p ics-file)
+    (with-temp-buffer
+      (insert-file-contents ics-file)
+      (goto-char (point-min))
+      (while (re-search-forward "^\\(DTSTART\\|DTEND\\)\\([0-9T]+\\)$" nil t)
+        (replace-match "\\1:\\2"))
+      (write-region (point-min) (point-max) ics-file))))
+
+(add-hook 'org-icalendar-after-save-hook #'fix-org-ics-after-export)
+
+;; Optional: open the ICS file in macOS Calendar after export
+(defun my/open-ics-calendar ()
+  "Open the exported ICS file with macOS Calendar."
+  (interactive)
+  (when (file-exists-p org-icalendar-combined-agenda-file)
+    (start-process "open-ics" nil "open" "-a" "Calendar" org-icalendar-combined-agenda-file)))
+
+;; Optional keybinding to export and open ICS manually (leader + o e)
+(map! :leader
+      :desc "Export Org to ICS and open Calendar"
+      "o e" (lambda ()
+              (interactive)
+              (org-icalendar-export-to-ics t)
+              (my/open-ics-calendar)))
+
+(defun my/toggle-side-planner-org-buffer ()
+  "Toggle `~/Coffeehouse/Admin/planner.org` in a side buffer."
+  (interactive)
+  (my/toggle-side-buffer-with-file "~/Coffeehouse/Admin/planner.org" 54))
+
+(defun my/buffer-visible-p (buffer)
+  "Check if a given BUFFER is visible in any window. BUFFER is a string."
+  (or (eq buffer (window-buffer (selected-window))) (get-buffer-window buffer)))
+
+(defun my/display-buffer-in-side-window (buffer width)
+  "Display BUFFER in a side window with a specified width."
+  (select-window
+   (display-buffer-in-side-window
+    buffer
+    (list (cons 'side 'right)
+          (cons 'slot 0)
+          (cons 'window-width width)
+          (cons 'window-parameters (list (cons 'no-delete-other-windows t)
+                                         (cons 'no-other-window nil)))))))
+
+(defun my/remove-window-with-buffer (the-buffer-name)
+  "Remove the window containing the buffer THE-BUFFER-NAME."
+  (mapc (lambda (window)
+          (when (string-equal (buffer-name (window-buffer window)) the-buffer-name)
+            (delete-window window)))
+        (window-list (selected-frame))))
+
+(defun my/toggle-side-buffer-with-file (file-path width)
+  "Toggle FILE-PATH in a side buffer. The buffer is opened in a side window so it can't be accidentally removed."
+  (interactive)
+  (let ((fname (file-name-nondirectory file-path)))
+    (if (my/buffer-visible-p fname)
+        (my/remove-window-with-buffer fname)
+      (my/display-buffer-in-side-window
+       (save-window-excursion
+         (find-file file-path)
+         (current-buffer))
+       width))))
+
+;; Set up a keybinding for the function
+(global-set-key (kbd "C-x p") 'my/toggle-side-planner-org-buffer)
 
 (use-package org-roam
   :ensure t
@@ -46,16 +179,20 @@
   (require 'org-roam-dailies) ;; Ensure the keymap is available
   (org-roam-db-autosync-mode))
 
-(setq-default org-download-image-dir "~/Academy/Assets/")
+(use-package! websocket
+    :after org-roam)
 
-(use-package! org-fragtog
-:after org
-:hook (org-mode . org-fragtog-mode)
-:config
-)
-
-(require 'org-superstar)
-(add-hook 'org-mode-hook (lambda () (org-superstar-mode 1)))
+(use-package! org-roam-ui
+    :after org-roam ;; or :after org
+;;         normally we'd recommend hooking orui after org-roam, but since org-roam does not have
+;;         a hookable mode anymore, you're advised to pick something yourself
+;;         if you don't care about startup time, use
+;;  :hook (after-init . org-roam-ui-mode)
+    :config
+    (setq org-roam-ui-sync-theme t
+          org-roam-ui-follow t
+          org-roam-ui-update-on-save t
+          org-roam-ui-open-on-start t))
 
 (setq lsp-tex-server 'digestif)
 
@@ -77,12 +214,6 @@
 (set-face-attribute 'default nil :font "Hack Nerd Font Mono")
 
 (setq doom-modeline-icon t)
-
-(use-package all-the-icons
-  :if (display-graphic-p))
-
-(when (display-graphic-p)
-  (require 'all-the-icons))
 
 (use-package treemacs
   :ensure t
